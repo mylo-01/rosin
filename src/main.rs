@@ -1,4 +1,8 @@
-use std::{error::Error, io, time::Duration};
+use std::{
+    error::Error,
+    io,
+    time::{Duration, Instant},
+};
 
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
@@ -11,7 +15,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph},
 };
 
 const KEY_SIGNATURES: [KeySignature; 11] = [
@@ -86,7 +90,6 @@ const FLAT_NOTE_NAMES: [&str; 12] = [
 const GRUVBOX_BG0: Color = Color::Rgb(40, 40, 40);
 const GRUVBOX_BG1: Color = Color::Rgb(60, 56, 54);
 const GRUVBOX_BG2: Color = Color::Rgb(80, 73, 69);
-const GRUVBOX_ART: Color = Color::Rgb(52, 48, 46);
 const GRUVBOX_FG: Color = Color::Rgb(235, 219, 178);
 const GRUVBOX_FG0: Color = Color::Rgb(251, 241, 199);
 const GRUVBOX_MUTED: Color = Color::Rgb(124, 111, 100);
@@ -115,14 +118,6 @@ const MAX_CONTENT_WIDTH: u16 = 134;
 const MIN_CONTENT_HEIGHT: u16 = HEADER_HEIGHT + BOARD_MIN_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
 const MAX_CONTENT_HEIGHT: u16 = 30;
 const MAX_UI_HEIGHT: u16 = HEADER_HEIGHT + BOARD_MAX_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
-const MUSIC_BACKDROP: [&str; 6] = [
-    "  #       #       #       #       #       ",
-    "---o-------o-------o-------o-------o------",
-    "==========================================",
-    "     #       #       #       #       #    ",
-    "----o-------o-------o-------o-------o-----",
-    "==========================================",
-];
 
 #[derive(Clone, Copy)]
 struct KeySignature {
@@ -292,10 +287,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
     let mut app = App::default();
+    let animation_start = Instant::now();
 
     while !app.should_quit {
-        terminal.draw(|frame| render(frame, &app))?;
-        if event::poll(Duration::from_millis(250))? {
+        let time = animation_start.elapsed().as_secs_f64();
+        terminal.draw(|frame| render(frame, &app, time))?;
+        if event::poll(Duration::from_millis(60))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind == KeyEventKind::Press {
                     handle_key(&mut app, key.code);
@@ -320,8 +317,9 @@ fn handle_key(app: &mut App, key: KeyCode) {
     }
 }
 
-fn render(frame: &mut Frame, app: &App) {
+fn render(frame: &mut Frame, app: &App, time: f64) {
     let screen = frame.area();
+    render_ascii_bg(frame, screen, time);
 
     if screen.width < MIN_CONTENT_WIDTH || screen.height < MIN_CONTENT_HEIGHT {
         render_small_notice(frame, screen);
@@ -338,7 +336,7 @@ fn render(frame: &mut Frame, app: &App) {
         content_area.width,
         content_area.height.min(MAX_UI_HEIGHT),
     );
-    render_background_margins(frame, screen, ui_area);
+    frame.render_widget(Clear, ui_area);
 
     let board_height = ui_area
         .height
@@ -382,67 +380,41 @@ fn center_lines(mut lines: Vec<Line<'static>>, height: u16) -> Vec<Line<'static>
     centered
 }
 
-fn render_music_backdrop(frame: &mut Frame, area: Rect) {
-    if area.width == 0 || area.height == 0 {
-        return;
+fn render_ascii_bg(frame: &mut Frame, area: Rect, time: f64) {
+    const RAMP: &[char] = &[' ', '.', '-', '+', 'o', 'x', 'X'];
+    let buffer = frame.buffer_mut();
+
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let nx = f64::from(x) * 0.09;
+            let ny = f64::from(y) * 0.18;
+
+            let v1 = (nx + time * 0.4).sin() * (ny - time * 0.2).cos();
+            let v2 = ((nx * 1.7 - ny * 1.3) + time * 0.3).sin() * 0.5;
+            let v3 = ((nx * 0.6 + ny * 2.1) - time * 0.25).cos() * 0.5;
+            let value = ((v1 + v2 + v3 + 2.0) / 4.0).clamp(0.0, 1.0);
+            let intensity = if value < 0.38 {
+                0.0
+            } else {
+                (value - 0.38) / 0.62
+            };
+            let index = (intensity * (RAMP.len() - 1) as f64).round() as usize;
+            let red = (intensity * 95.0) as u8;
+            let green = (intensity * 70.0) as u8;
+            let blue = (intensity * 50.0) as u8;
+
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.set_char(RAMP[index]);
+                cell.set_fg(Color::Rgb(red, green, blue));
+                cell.set_bg(GRUVBOX_BG0);
+            }
+        }
     }
-
-    let lines = (0..area.height)
-        .map(|row| {
-            let pattern = MUSIC_BACKDROP[row as usize % MUSIC_BACKDROP.len()];
-            let repeats = pattern.repeat(usize::from(area.width) / pattern.len() + 1);
-            let text = repeats
-                .chars()
-                .take(usize::from(area.width))
-                .collect::<String>();
-            Line::from(Span::styled(
-                text,
-                Style::default().fg(GRUVBOX_ART).bg(GRUVBOX_BG0),
-            ))
-        })
-        .collect::<Vec<_>>();
-    frame.render_widget(
-        Paragraph::new(lines).style(Style::default().bg(GRUVBOX_BG0)),
-        area,
-    );
-}
-
-fn render_background_margins(frame: &mut Frame, screen: Rect, occupied: Rect) {
-    frame.render_widget(
-        Block::default().style(Style::default().bg(GRUVBOX_BG0)),
-        screen,
-    );
-
-    let top_height = occupied.y.saturating_sub(screen.y);
-    let bottom_y = occupied.y.saturating_add(occupied.height);
-    let screen_bottom = screen.y.saturating_add(screen.height);
-    let bottom_height = screen_bottom.saturating_sub(bottom_y);
-    let left_width = occupied.x.saturating_sub(screen.x);
-    let occupied_right = occupied.x.saturating_add(occupied.width);
-    let screen_right = screen.x.saturating_add(screen.width);
-    let right_width = screen_right.saturating_sub(occupied_right);
-
-    render_music_backdrop(
-        frame,
-        Rect::new(screen.x, screen.y, screen.width, top_height),
-    );
-    render_music_backdrop(
-        frame,
-        Rect::new(screen.x, bottom_y, screen.width, bottom_height),
-    );
-    render_music_backdrop(
-        frame,
-        Rect::new(screen.x, occupied.y, left_width, occupied.height),
-    );
-    render_music_backdrop(
-        frame,
-        Rect::new(occupied_right, occupied.y, right_width, occupied.height),
-    );
 }
 
 fn render_small_notice(frame: &mut Frame, area: Rect) {
     let notice_area = centered_rect(area, area.width.min(52), area.height.min(5));
-    render_background_margins(frame, area, notice_area);
+    frame.render_widget(Clear, notice_area);
     let lines = if area.width >= 42 && area.height >= 5 {
         vec![
             Line::from(Span::styled(
@@ -1170,6 +1142,16 @@ mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
 
+    fn buffer_text(backend: &TestBackend, width: u16, height: u16) -> String {
+        let mut text = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                text.push_str(backend.buffer()[(x, y)].symbol());
+            }
+        }
+        text
+    }
+
     #[test]
     fn first_position_follows_the_key_signature() {
         let placements = finger_placements(KEY_SIGNATURES[6], 1, 'G', 55);
@@ -1248,8 +1230,34 @@ mod tests {
             let backend = TestBackend::new(width, height);
             let mut terminal = Terminal::new(backend).unwrap();
             terminal
-                .draw(|frame| render(frame, &App::default()))
+                .draw(|frame| render(frame, &App::default(), 0.0))
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn animated_ascii_background_stays_behind_opaque_panels() {
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal
+            .draw(|frame| render(frame, &App::default(), 0.0))
+            .unwrap();
+
+        let before = buffer_text(terminal.backend(), 160, 40);
+        let occupied = centered_rect(Rect::new(0, 0, 160, 40), 134, 25);
+        assert_eq!(
+            terminal.backend().buffer()[(occupied.x + 1, occupied.y + 1)].symbol(),
+            " "
+        );
+        assert!(matches!(
+            terminal.backend().buffer()[(0, 0)].symbol(),
+            "." | "-" | "+" | "o" | "x" | "X"
+        ));
+
+        terminal
+            .draw(|frame| render(frame, &App::default(), 1.5))
+            .unwrap();
+
+        let after = buffer_text(terminal.backend(), 160, 40);
+        assert_ne!(before, after);
     }
 }
