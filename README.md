@@ -8,6 +8,46 @@ Rosin is a terminal UI for exploring violin fingerboard notes, key signatures, a
 cargo run
 ```
 
+## Install on Ubuntu
+
+Install a current stable Rust toolchain with Cargo, then run this from the project directory:
+
+```sh
+cargo install --path . --locked
+```
+
+The `.` means the current directory. From another directory, pass the project path instead:
+
+```sh
+cargo install --path /path/to/rosin --locked
+```
+
+Cargo builds and installs `rosin` in `~/.cargo/bin`. Open a new terminal, or load the Rust environment with `source "$HOME/.cargo/env"`, then run:
+
+```sh
+rosin
+```
+
+If the shell cannot find the command, make sure `~/.cargo/bin` is on your `PATH`.
+
+## Update
+
+After pulling changes or editing the source, reinstall from the project directory:
+
+```sh
+cargo install --path . --locked --force
+```
+
+## Uninstall
+
+Remove the Cargo-installed executable with:
+
+```sh
+cargo uninstall rosin
+```
+
+This removes the installed command from `~/.cargo/bin`; it does not delete your project source directory.
+
 ## Controls
 
 | Key | Action |
@@ -20,6 +60,10 @@ cargo run
 | `q` / `Esc` | Quit |
 
 Run the test suite with `cargo test`.
+
+## License
+
+This project is released under the MIT License. See [LICENSE](./LICENSE) for details.
 
 ## A note from the creator
 
