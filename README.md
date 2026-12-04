@@ -1,7 +1,7 @@
 # Rosin
 Rosin is a terminal UI for exploring violin fingerboard notes, key signatures, and positions. It is built with Rust, Ratatui, and Crossterm.
 
-<img width="1181" height="608" alt="image" src="https://github.com/user-attachments/assets/f11e6c28-05c7-4651-9857-827db6f0e29b" />
+<img width="1320" height="790" alt="image" src="https://github.com/user-attachments/assets/b9d7c94f-6bab-4901-bb99-646d549b96f8" />
 
 ## Run
 
