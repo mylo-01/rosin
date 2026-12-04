@@ -8,7 +8,7 @@ use crossterm::{
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph},
@@ -83,12 +83,45 @@ const SHARP_NOTE_NAMES: [&str; 12] = [
 const FLAT_NOTE_NAMES: [&str; 12] = [
     "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
 ];
-const FINGER_COLORS: [Color; 4] = [Color::Red, Color::Green, Color::Yellow, Color::Blue];
+const GRUVBOX_BG0: Color = Color::Rgb(40, 40, 40);
+const GRUVBOX_BG1: Color = Color::Rgb(60, 56, 54);
+const GRUVBOX_BG2: Color = Color::Rgb(80, 73, 69);
+const GRUVBOX_ART: Color = Color::Rgb(52, 48, 46);
+const GRUVBOX_FG: Color = Color::Rgb(235, 219, 178);
+const GRUVBOX_FG0: Color = Color::Rgb(251, 241, 199);
+const GRUVBOX_MUTED: Color = Color::Rgb(124, 111, 100);
+const GRUVBOX_GRAY: Color = Color::Rgb(146, 131, 116);
+const GRUVBOX_RED: Color = Color::Rgb(251, 73, 52);
+const GRUVBOX_GREEN: Color = Color::Rgb(184, 187, 38);
+const GRUVBOX_YELLOW: Color = Color::Rgb(250, 189, 47);
+const GRUVBOX_BLUE: Color = Color::Rgb(131, 165, 152);
+const GRUVBOX_PURPLE: Color = Color::Rgb(211, 134, 155);
+const GRUVBOX_AQUA: Color = Color::Rgb(142, 192, 124);
+const GRUVBOX_ORANGE: Color = Color::Rgb(254, 128, 25);
+const FINGER_COLORS: [Color; 4] = [GRUVBOX_RED, GRUVBOX_GREEN, GRUVBOX_YELLOW, GRUVBOX_BLUE];
 const STRING_INFO: [(&str, char, u8); 4] = [
     ("Mi", 'E', 76),
     ("La", 'A', 69),
     ("Re", 'D', 62),
     ("Sol", 'G', 55),
+];
+const HEADER_HEIGHT: u16 = 4;
+const BOARD_MIN_HEIGHT: u16 = 10;
+const BOARD_MAX_HEIGHT: u16 = 12;
+const DETAILS_HEIGHT: u16 = 6;
+const FOOTER_HEIGHT: u16 = 3;
+const MIN_CONTENT_WIDTH: u16 = 76;
+const MAX_CONTENT_WIDTH: u16 = 134;
+const MIN_CONTENT_HEIGHT: u16 = HEADER_HEIGHT + BOARD_MIN_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
+const MAX_CONTENT_HEIGHT: u16 = 30;
+const MAX_UI_HEIGHT: u16 = HEADER_HEIGHT + BOARD_MAX_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
+const MUSIC_BACKDROP: [&str; 6] = [
+    "  #       #       #       #       #       ",
+    "---o-------o-------o-------o-------o------",
+    "==========================================",
+    "     #       #       #       #       #    ",
+    "----o-------o-------o-------o-------o-----",
+    "==========================================",
 ];
 
 #[derive(Clone, Copy)]
@@ -173,6 +206,7 @@ struct App {
     key_index: usize,
     position_index: usize,
     mode: Mode,
+    show_chromatic_notes: bool,
     should_quit: bool,
 }
 
@@ -182,6 +216,7 @@ impl Default for App {
             key_index: 5,
             position_index: 1,
             mode: Mode::Major,
+            show_chromatic_notes: false,
             should_quit: false,
         }
     }
@@ -279,26 +314,170 @@ fn handle_key(app: &mut App, key: KeyCode) {
         KeyCode::Up | KeyCode::Char('k') => app.move_position(1),
         KeyCode::Down | KeyCode::Char('j') => app.move_position(-1),
         KeyCode::Char('m') => app.mode.toggle(),
+        KeyCode::Char('n') => app.show_chromatic_notes = !app.show_chromatic_notes,
         KeyCode::Char('q') | KeyCode::Esc => app.should_quit = true,
         _ => {}
     }
 }
 
 fn render(frame: &mut Frame, app: &App) {
+    let screen = frame.area();
+
+    if screen.width < MIN_CONTENT_WIDTH || screen.height < MIN_CONTENT_HEIGHT {
+        render_small_notice(frame, screen);
+        return;
+    }
+
+    let content_area = centered_rect(
+        screen,
+        screen.width.min(MAX_CONTENT_WIDTH),
+        screen.height.min(MAX_CONTENT_HEIGHT),
+    );
+    let ui_area = centered_rect(
+        content_area,
+        content_area.width,
+        content_area.height.min(MAX_UI_HEIGHT),
+    );
+    render_background_margins(frame, screen, ui_area);
+
+    let board_height = ui_area
+        .height
+        .saturating_sub(HEADER_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT)
+        .clamp(BOARD_MIN_HEIGHT, BOARD_MAX_HEIGHT);
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(4),
-            Constraint::Min(8),
-            Constraint::Length(6),
-            Constraint::Length(3),
+            Constraint::Length(HEADER_HEIGHT),
+            Constraint::Length(board_height),
+            Constraint::Length(DETAILS_HEIGHT),
+            Constraint::Length(FOOTER_HEIGHT),
         ])
-        .split(frame.area());
+        .split(ui_area);
 
     render_header(frame, areas[0], app);
     render_fretboard(frame, areas[1], app);
     render_details(frame, areas[2], app);
     render_footer(frame, areas[3]);
+}
+
+fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+fn center_lines(mut lines: Vec<Line<'static>>, height: u16) -> Vec<Line<'static>> {
+    let spare = usize::from(height).saturating_sub(lines.len());
+    let top_padding = spare / 2;
+    let bottom_padding = spare - top_padding;
+    let mut centered = Vec::with_capacity(lines.len() + spare);
+    centered.extend((0..top_padding).map(|_| Line::default()));
+    centered.append(&mut lines);
+    centered.extend((0..bottom_padding).map(|_| Line::default()));
+    centered
+}
+
+fn render_music_backdrop(frame: &mut Frame, area: Rect) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let lines = (0..area.height)
+        .map(|row| {
+            let pattern = MUSIC_BACKDROP[row as usize % MUSIC_BACKDROP.len()];
+            let repeats = pattern.repeat(usize::from(area.width) / pattern.len() + 1);
+            let text = repeats
+                .chars()
+                .take(usize::from(area.width))
+                .collect::<String>();
+            Line::from(Span::styled(
+                text,
+                Style::default().fg(GRUVBOX_ART).bg(GRUVBOX_BG0),
+            ))
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().bg(GRUVBOX_BG0)),
+        area,
+    );
+}
+
+fn render_background_margins(frame: &mut Frame, screen: Rect, occupied: Rect) {
+    frame.render_widget(
+        Block::default().style(Style::default().bg(GRUVBOX_BG0)),
+        screen,
+    );
+
+    let top_height = occupied.y.saturating_sub(screen.y);
+    let bottom_y = occupied.y.saturating_add(occupied.height);
+    let screen_bottom = screen.y.saturating_add(screen.height);
+    let bottom_height = screen_bottom.saturating_sub(bottom_y);
+    let left_width = occupied.x.saturating_sub(screen.x);
+    let occupied_right = occupied.x.saturating_add(occupied.width);
+    let screen_right = screen.x.saturating_add(screen.width);
+    let right_width = screen_right.saturating_sub(occupied_right);
+
+    render_music_backdrop(
+        frame,
+        Rect::new(screen.x, screen.y, screen.width, top_height),
+    );
+    render_music_backdrop(
+        frame,
+        Rect::new(screen.x, bottom_y, screen.width, bottom_height),
+    );
+    render_music_backdrop(
+        frame,
+        Rect::new(screen.x, occupied.y, left_width, occupied.height),
+    );
+    render_music_backdrop(
+        frame,
+        Rect::new(occupied_right, occupied.y, right_width, occupied.height),
+    );
+}
+
+fn render_small_notice(frame: &mut Frame, area: Rect) {
+    let notice_area = centered_rect(area, area.width.min(52), area.height.min(5));
+    render_background_margins(frame, area, notice_area);
+    let lines = if area.width >= 42 && area.height >= 5 {
+        vec![
+            Line::from(Span::styled(
+                "Terminal demasiado pequeña",
+                Style::default()
+                    .fg(GRUVBOX_YELLOW)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(
+                format!("Se requiere al menos {MIN_CONTENT_WIDTH} × {MIN_CONTENT_HEIGHT}"),
+                Style::default().fg(GRUVBOX_FG),
+            )),
+        ]
+    } else {
+        vec![Line::from(Span::styled(
+            "Amplía la terminal",
+            Style::default()
+                .fg(GRUVBOX_YELLOW)
+                .add_modifier(Modifier::BOLD),
+        ))]
+    };
+    frame.render_widget(
+        Paragraph::new(center_lines(lines, notice_area.height.saturating_sub(2)))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .style(Style::default().bg(GRUVBOX_BG1))
+                    .border_style(Style::default().fg(GRUVBOX_ORANGE))
+                    .title(" Rosin ")
+                    .title_alignment(Alignment::Center),
+            ),
+        notice_area,
+    );
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
@@ -318,53 +497,70 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
             Span::styled(
                 "Tonalidad: ",
                 Style::default()
-                    .fg(Color::LightCyan)
+                    .fg(GRUVBOX_AQUA)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("{tonic} {}  ", app.mode.name()),
                 Style::default()
-                    .fg(Color::LightMagenta)
+                    .fg(GRUVBOX_PURPLE)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("Relativa: ", Style::default().fg(Color::LightCyan)),
+            Span::styled("Relativa: ", Style::default().fg(GRUVBOX_AQUA)),
             Span::styled(
                 format!("{relative} {relative_mode}  "),
-                Style::default().fg(Color::LightGreen),
+                Style::default().fg(GRUVBOX_GREEN),
             ),
-            Span::styled("Posición: ", Style::default().fg(Color::LightCyan)),
+            Span::styled("Posición: ", Style::default().fg(GRUVBOX_AQUA)),
             Span::styled(
                 app.position_name(),
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(GRUVBOX_YELLOW)
                     .add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(vec![
-            Span::styled("Armadura: ", Style::default().fg(Color::LightCyan)),
+            Span::styled("Armadura: ", Style::default().fg(GRUVBOX_AQUA)),
             Span::styled(
                 format!("{}  ", key.accidentals()),
                 Style::default()
-                    .fg(Color::LightYellow)
+                    .fg(GRUVBOX_ORANGE)
                     .add_modifier(Modifier::ITALIC),
             ),
-            Span::styled("Tónica resaltada: ", Style::default().fg(Color::LightCyan)),
+            Span::styled("Tónica resaltada: ", Style::default().fg(GRUVBOX_AQUA)),
             Span::styled(
                 tonic,
                 Style::default()
-                    .fg(Color::White)
+                    .fg(GRUVBOX_FG0)
                     .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ),
+            Span::raw("  "),
+            Span::styled("Cromáticas: ", Style::default().fg(GRUVBOX_AQUA)),
+            Span::styled(
+                if app.show_chromatic_notes {
+                    "visibles"
+                } else {
+                    "ocultas"
+                },
+                Style::default()
+                    .fg(GRUVBOX_ORANGE)
+                    .add_modifier(Modifier::BOLD),
             ),
         ]),
     ];
 
     frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightCyan))
-                .title(" Rosin · Diapasón de violín "),
-        ),
+        Paragraph::new(center_lines(lines, area.height.saturating_sub(2)))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .style(Style::default().bg(GRUVBOX_BG1))
+                    .border_style(Style::default().fg(GRUVBOX_AQUA))
+                    .title(" Rosin · Diapasón de violín ")
+                    .title_alignment(Alignment::Center),
+            ),
         area,
     );
 }
@@ -391,8 +587,10 @@ fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
     let title = format!(" {} · armadura ", key.major);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::LightMagenta))
-        .title(title);
+        .style(Style::default().bg(GRUVBOX_BG1))
+        .border_style(Style::default().fg(GRUVBOX_PURPLE))
+        .title(title)
+        .title_alignment(Alignment::Center);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
@@ -402,7 +600,8 @@ fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
     let width = inner.width as usize;
     let height = inner.height.min(9) as usize;
     let mut rows = vec![vec![' '; width]; height];
-    for row in (0..height).step_by(2) {
+    for line_index in 0..5 {
+        let row = line_index * (height - 1) / 4;
         rows[row].fill('─');
     }
 
@@ -411,7 +610,7 @@ fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
         if x >= width {
             break;
         }
-        let row = staff_row(letter, accidental).min(height - 1);
+        let row = staff_row(letter, accidental) * (height - 1) / 8;
         rows[row][x] = if accidental < 0 { 'b' } else { '#' };
     }
 
@@ -423,12 +622,12 @@ fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
                     .map(|symbol| {
                         let style = match symbol {
                             '#' => Style::default()
-                                .fg(Color::LightYellow)
+                                .fg(GRUVBOX_YELLOW)
                                 .add_modifier(Modifier::BOLD),
                             'b' => Style::default()
-                                .fg(Color::LightMagenta)
+                                .fg(GRUVBOX_PURPLE)
                                 .add_modifier(Modifier::BOLD),
-                            _ => Style::default().fg(Color::DarkGray),
+                            _ => Style::default().fg(GRUVBOX_BG2),
                         };
                         Span::styled(symbol.to_string(), style)
                     })
@@ -436,59 +635,70 @@ fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
             )
         })
         .collect::<Vec<_>>();
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(
+        Paragraph::new(center_lines(lines, inner.height))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1)),
+        inner,
+    );
 }
 
 fn render_compact_key_art(frame: &mut Frame, area: Rect, key: KeySignature) {
     let mut spans = vec![Span::styled(
         "Pentagrama: ",
         Style::default()
-            .fg(Color::LightCyan)
+            .fg(GRUVBOX_AQUA)
             .add_modifier(Modifier::BOLD),
     )];
     let accidentals = key_accidentals(key);
     if accidentals.is_empty() {
         spans.push(Span::styled(
             "──── ♮ ────  sin alteraciones",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(GRUVBOX_GRAY),
         ));
     } else {
-        spans.push(Span::styled("── ", Style::default().fg(Color::DarkGray)));
+        spans.push(Span::styled("── ", Style::default().fg(GRUVBOX_BG2)));
         for (_, accidental) in accidentals {
             spans.push(Span::styled(
                 if accidental < 0 { "b" } else { "#" },
                 Style::default()
                     .fg(if accidental < 0 {
-                        Color::LightMagenta
+                        GRUVBOX_PURPLE
                     } else {
-                        Color::LightYellow
+                        GRUVBOX_YELLOW
                     })
                     .add_modifier(Modifier::BOLD),
             ));
-            spans.push(Span::styled(" ─ ", Style::default().fg(Color::DarkGray)));
+            spans.push(Span::styled(" ─ ", Style::default().fg(GRUVBOX_BG2)));
         }
         spans.push(Span::styled(
             format!("{} mayor", key.major),
             Style::default()
-                .fg(Color::White)
+                .fg(GRUVBOX_FG0)
                 .add_modifier(Modifier::BOLD),
         ));
     }
 
     frame.render_widget(
-        Paragraph::new(Line::from(spans)).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightMagenta))
-                .title(" Armadura ASCII "),
-        ),
+        Paragraph::new(Line::from(spans))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .style(Style::default().bg(GRUVBOX_BG1))
+                    .border_style(Style::default().fg(GRUVBOX_PURPLE))
+                    .title(" Armadura ASCII ")
+                    .title_alignment(Alignment::Center),
+            ),
         area,
     );
 }
 
 fn staff_row(letter: char, accidental: i8) -> usize {
     match (letter, accidental) {
-        ('F', 1) | ('G', 1) | ('F', -1) => 0,
+        ('F', 1) | ('F', -1) => 0,
+        ('G', 1) => 1,
         ('E', -1) => 1,
         ('D', 1) | ('D', -1) => 2,
         ('C', 1) => 3,
@@ -529,16 +739,17 @@ fn render_board(frame: &mut Frame, area: Rect, app: &App) {
         .map(|((_, open_letter, open_midi), string_placements)| {
             (0..=16)
                 .map(|semitone| {
-                    if semitone == 0 {
-                        open_letter.to_string()
-                    } else if let Some(placement) = string_placements
+                    let placement = string_placements
                         .iter()
-                        .find(|placement| usize::from(placement.semitone) == semitone)
-                    {
-                        placement.note_name.clone()
-                    } else {
-                        chromatic_note_name(*open_midi, semitone, key)
-                    }
+                        .find(|placement| usize::from(placement.semitone) == semitone);
+                    displayed_note_name(
+                        *open_letter,
+                        *open_midi,
+                        semitone,
+                        key,
+                        placement,
+                        app.show_chromatic_notes,
+                    )
                 })
                 .collect::<Vec<_>>()
         })
@@ -567,28 +778,28 @@ fn render_board(frame: &mut Frame, area: Rect, app: &App) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::LightCyan))
-        .title(" Diapasón · semitonos 0–16 · notas de cada cuerda ");
+        .style(Style::default().bg(GRUVBOX_BG1))
+        .border_style(Style::default().fg(GRUVBOX_AQUA))
+        .title(" Diapasón · semitonos 0–16 · notas de cada cuerda ")
+        .title_alignment(Alignment::Center);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let mut axis = vec![Span::styled(
         "st   │",
         Style::default()
-            .fg(Color::LightCyan)
+            .fg(GRUVBOX_AQUA)
             .add_modifier(Modifier::BOLD),
     )];
     for semitone in 0..=16 {
         axis.push(Span::styled(
             centered_cell(&semitone.to_string(), label_widths[semitone]),
-            Style::default()
-                .fg(Color::LightCyan)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(GRUVBOX_FG).add_modifier(Modifier::BOLD),
         ));
         if semitone < 16 && separator_width > 0 {
             axis.push(Span::styled(
                 "-".to_owned(),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(GRUVBOX_BG2),
             ));
             if separator_width == 2 {
                 axis.push(Span::raw(" "));
@@ -602,7 +813,7 @@ fn render_board(frame: &mut Frame, area: Rect, app: &App) {
         let mut spans = vec![Span::styled(
             format!("{string_name:<5}│"),
             Style::default()
-                .fg(Color::LightCyan)
+                .fg(GRUVBOX_AQUA)
                 .add_modifier(Modifier::BOLD),
         )];
 
@@ -615,22 +826,20 @@ fn render_board(frame: &mut Frame, area: Rect, app: &App) {
             } else if let Some(placement) = placement {
                 placement.pitch_class
             } else {
-                ((STRING_INFO[row_index].2 % 12 + semitone as u8 % 12) % 12) as i8
+                note_pitch_class(STRING_INFO[row_index].2, semitone)
             };
             let style = if semitone == 0 {
                 if avoid_open {
-                    Style::default().fg(Color::DarkGray)
+                    Style::default().fg(GRUVBOX_MUTED)
                 } else {
-                    Style::default().fg(Color::White)
+                    Style::default().fg(GRUVBOX_FG0)
                 }
             } else if let Some(placement) = placement {
                 Style::default()
                     .fg(FINGER_COLORS[placement.finger - 1])
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default()
-                    .fg(Color::Gray)
-                    .add_modifier(Modifier::ITALIC)
+                Style::default().fg(GRUVBOX_MUTED)
             };
             let style = tonic_style(style, pitch == tonic_pitch_class);
             spans.push(Span::styled(
@@ -638,29 +847,75 @@ fn render_board(frame: &mut Frame, area: Rect, app: &App) {
                 style,
             ));
             if semitone < 16 && separator_width > 0 {
-                spans.push(Span::styled(
-                    "-".to_owned(),
-                    Style::default().fg(Color::DarkGray),
-                ));
-                if separator_width == 2 {
-                    spans.push(Span::raw(" "));
+                if notes[row_index][semitone] == "-" {
+                    spans.push(Span::raw(" ".repeat(separator_width)));
+                } else {
+                    spans.push(Span::styled(
+                        "-".to_owned(),
+                        Style::default().fg(GRUVBOX_BG2),
+                    ));
+                    if separator_width == 2 {
+                        spans.push(Span::raw(" "));
+                    }
                 }
             }
         }
         lines.push(Line::from(spans));
     }
 
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(
+        Paragraph::new(center_lines(lines, inner.height))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1)),
+        inner,
+    );
 }
 
 fn chromatic_note_name(open_midi: u8, semitone: usize, key: KeySignature) -> String {
-    let pitch_class = (usize::from(open_midi % 12) + semitone) % 12;
+    let pitch_class = note_pitch_class(open_midi, semitone) as usize;
     let names = if key.accidental_count < 0 {
         &FLAT_NOTE_NAMES
     } else {
         &SHARP_NOTE_NAMES
     };
     names[pitch_class].to_owned()
+}
+
+fn displayed_note_name(
+    open_letter: char,
+    open_midi: u8,
+    semitone: usize,
+    key: KeySignature,
+    placement: Option<&FingerPlacement>,
+    show_chromatic_notes: bool,
+) -> String {
+    let pitch_class = note_pitch_class(open_midi, semitone);
+    if semitone == 0 {
+        if !show_chromatic_notes && key.alteration(open_letter) != 0 && !is_in_key(pitch_class, key)
+        {
+            "-".to_owned()
+        } else {
+            open_letter.to_string()
+        }
+    } else if let Some(placement) = placement {
+        placement.note_name.clone()
+    } else if !show_chromatic_notes && !is_in_key(pitch_class, key) {
+        "-".to_owned()
+    } else {
+        chromatic_note_name(open_midi, semitone, key)
+    }
+}
+
+fn note_pitch_class(open_midi: u8, semitone: usize) -> i8 {
+    ((usize::from(open_midi % 12) + semitone) % 12) as i8
+}
+
+fn is_in_key(pitch_class: i8, key: KeySignature) -> bool {
+    const MAJOR_SCALE_INTERVALS: [i8; 7] = [0, 2, 4, 5, 7, 9, 11];
+    let tonic = tonic_pitch_class(key.major);
+    MAJOR_SCALE_INTERVALS
+        .iter()
+        .any(|interval| (tonic + interval).rem_euclid(12) == pitch_class.rem_euclid(12))
 }
 
 fn render_details(frame: &mut Frame, area: Rect, app: &App) {
@@ -682,23 +937,28 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
             Span::styled("4 Meñique: azul", Style::default().fg(FINGER_COLORS[3])),
         ]),
         Line::from(vec![
-            Span::styled("0 Aire: blanco / ", Style::default().fg(Color::White)),
-            Span::styled("gris oscuro = evitar", Style::default().fg(Color::DarkGray)),
+            Span::styled("0 Aire: blanco / ", Style::default().fg(GRUVBOX_FG0)),
+            Span::styled("gris oscuro = evitar", Style::default().fg(GRUVBOX_MUTED)),
         ]),
         Line::from(Span::styled(
             "Tónica: negrita + subrayado",
             Style::default()
-                .fg(Color::LightCyan)
+                .fg(GRUVBOX_AQUA)
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
         )),
     ];
     frame.render_widget(
-        Paragraph::new(legend).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightMagenta))
-                .title(" Dedos y colores "),
-        ),
+        Paragraph::new(legend)
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .style(Style::default().bg(GRUVBOX_BG1))
+                    .border_style(Style::default().fg(GRUVBOX_PURPLE))
+                    .title(" Dedos y colores ")
+                    .title_alignment(Alignment::Center),
+            ),
         sections[0],
     );
 
@@ -713,16 +973,27 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
             pairs.join(", ")
         };
         tight_lines.push(Line::from(vec![
-            Span::styled(format!("{string_name}: "), Style::default().fg(Color::Cyan)),
-            Span::raw(summary),
+            Span::styled(
+                format!("{string_name}: "),
+                Style::default().fg(GRUVBOX_AQUA),
+            ),
+            Span::styled(summary, Style::default().fg(GRUVBOX_FG)),
         ]));
     }
     frame.render_widget(
-        Paragraph::new(tight_lines).block(
+        Paragraph::new(center_lines(
+            tight_lines,
+            sections[1].height.saturating_sub(2),
+        ))
+        .alignment(Alignment::Center)
+        .style(Style::default().bg(GRUVBOX_BG1))
+        .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightGreen))
-                .title(" Dedos pegados (semitono) "),
+                .style(Style::default().bg(GRUVBOX_BG1))
+                .border_style(Style::default().fg(GRUVBOX_GREEN))
+                .title(" Dedos pegados (semitono) ")
+                .title_alignment(Alignment::Center),
         ),
         sections[1],
     );
@@ -730,21 +1001,28 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 
 fn render_footer(frame: &mut Frame, area: Rect) {
     let line = Line::from(vec![
-        Span::styled("←/→ h/l", Style::default().fg(Color::LightYellow)),
-        Span::raw(" tonalidad  │  "),
-        Span::styled("↑/↓ k/j", Style::default().fg(Color::LightGreen)),
-        Span::raw(" posición  │  "),
-        Span::styled("m", Style::default().fg(Color::LightMagenta)),
-        Span::raw(" Mayor/Menor  │  "),
-        Span::styled("q/Esc", Style::default().fg(Color::LightRed)),
+        Span::styled("←/→ h/l", Style::default().fg(GRUVBOX_YELLOW)),
+        Span::raw(" clave │ "),
+        Span::styled("↑/↓ k/j", Style::default().fg(GRUVBOX_GREEN)),
+        Span::raw(" posición │ "),
+        Span::styled("m", Style::default().fg(GRUVBOX_PURPLE)),
+        Span::raw(" modo │ "),
+        Span::styled("n", Style::default().fg(GRUVBOX_ORANGE)),
+        Span::raw(" cromáticas │ "),
+        Span::styled("q/Esc", Style::default().fg(GRUVBOX_RED)),
         Span::raw(" salir"),
     ]);
     frame.render_widget(
-        Paragraph::new(line).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightYellow)),
-        ),
+        Paragraph::new(center_lines(vec![line], area.height.saturating_sub(2)))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .style(Style::default().bg(GRUVBOX_BG1))
+                    .border_style(Style::default().fg(GRUVBOX_YELLOW))
+                    .title_alignment(Alignment::Center),
+            ),
         area,
     );
 }
@@ -865,7 +1143,7 @@ fn tonic_pitch_class(tonic: &str) -> i8 {
 fn tonic_style(style: Style, is_tonic: bool) -> Style {
     if is_tonic {
         style
-            .bg(Color::DarkGray)
+            .bg(GRUVBOX_BG2)
             .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
     } else {
         style
@@ -890,6 +1168,7 @@ fn centered_cell(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::backend::TestBackend;
 
     #[test]
     fn first_position_follows_the_key_signature() {
@@ -933,5 +1212,44 @@ mod tests {
                 .iter()
                 .all(|(_, letter, _)| KEY_SIGNATURES[5].alteration(*letter) == 0)
         );
+    }
+
+    #[test]
+    fn chromatic_toggle_hides_only_unplayed_notes_outside_the_key() {
+        let c_major = KEY_SIGNATURES[5];
+        let mut app = App::default();
+        assert!(!app.show_chromatic_notes);
+        handle_key(&mut app, KeyCode::Char('n'));
+        assert!(app.show_chromatic_notes);
+
+        assert_eq!(displayed_note_name('G', 55, 1, c_major, None, true), "G#");
+        assert_eq!(displayed_note_name('G', 55, 1, c_major, None, false), "-");
+        assert_eq!(displayed_note_name('G', 55, 2, c_major, None, false), "A");
+
+        let half_position = finger_placements(c_major, 0, 'G', 55);
+        assert_eq!(
+            displayed_note_name('G', 55, 1, c_major, Some(&half_position[0]), false),
+            "Ab"
+        );
+    }
+
+    #[test]
+    fn layout_centers_and_bounds_the_app_across_terminal_sizes() {
+        assert_eq!(
+            centered_rect(
+                Rect::new(0, 0, 180, 60),
+                MAX_CONTENT_WIDTH,
+                MAX_CONTENT_HEIGHT
+            ),
+            Rect::new(23, 15, 134, 30)
+        );
+
+        for (width, height) in [(80, 24), (120, 25), (180, 60), (60, 18)] {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = Terminal::new(backend).unwrap();
+            terminal
+                .draw(|frame| render(frame, &App::default()))
+                .unwrap();
+        }
     }
 }
