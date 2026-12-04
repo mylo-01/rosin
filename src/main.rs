@@ -77,6 +77,12 @@ const SHARP_ORDER: [char; 7] = ['F', 'C', 'G', 'D', 'A', 'E', 'B'];
 const LETTERS: [char; 7] = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 const NATURAL_PITCH_CLASSES: [i8; 7] = [0, 2, 4, 5, 7, 9, 11];
 const NATURAL_STEPS: [i8; 7] = [2, 2, 1, 2, 2, 2, 1];
+const SHARP_NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+const FLAT_NOTE_NAMES: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
 const FINGER_COLORS: [Color; 4] = [Color::Red, Color::Green, Color::Yellow, Color::Blue];
 const STRING_INFO: [(&str, char, u8); 4] = [
     ("Mi", 'E', 76),
@@ -282,9 +288,9 @@ fn render(frame: &mut Frame, app: &App) {
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Min(8),
-            Constraint::Length(7),
+            Constraint::Length(6),
             Constraint::Length(3),
         ])
         .split(frame.area());
@@ -302,35 +308,61 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         Mode::Major => key.minor,
         Mode::Minor => key.major,
     };
-    let line = Line::from(vec![
-        Span::styled("Tonalidad: ", Style::default().add_modifier(Modifier::BOLD)),
-        Span::raw(format!("{tonic} {}  ", app.mode.name())),
-        Span::styled("Relativa: ", Style::default().add_modifier(Modifier::BOLD)),
-        Span::raw(format!(
-            "{} {}  ",
-            relative,
-            if matches!(app.mode, Mode::Major) {
-                "menor"
-            } else {
-                "mayor"
-            }
-        )),
-        Span::styled("Armadura: ", Style::default().add_modifier(Modifier::BOLD)),
-        Span::raw(format!("{}  ", key.accidentals())),
-        Span::styled("Posición: ", Style::default().add_modifier(Modifier::BOLD)),
-        Span::raw(format!("{}  ", app.position_name())),
-        Span::styled(
-            format!("Tónica: {tonic}"),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]);
+    let relative_mode = if matches!(app.mode, Mode::Major) {
+        "menor"
+    } else {
+        "mayor"
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(
+                "Tonalidad: ",
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{tonic} {}  ", app.mode.name()),
+                Style::default()
+                    .fg(Color::LightMagenta)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("Relativa: ", Style::default().fg(Color::LightCyan)),
+            Span::styled(
+                format!("{relative} {relative_mode}  "),
+                Style::default().fg(Color::LightGreen),
+            ),
+            Span::styled("Posición: ", Style::default().fg(Color::LightCyan)),
+            Span::styled(
+                app.position_name(),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Armadura: ", Style::default().fg(Color::LightCyan)),
+            Span::styled(
+                format!("{}  ", key.accidentals()),
+                Style::default()
+                    .fg(Color::LightYellow)
+                    .add_modifier(Modifier::ITALIC),
+            ),
+            Span::styled("Tónica resaltada: ", Style::default().fg(Color::LightCyan)),
+            Span::styled(
+                tonic,
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ),
+        ]),
+    ];
 
     frame.render_widget(
-        Paragraph::new(line).block(
+        Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightCyan))
                 .title(" Rosin · Diapasón de violín "),
         ),
         area,
@@ -338,105 +370,333 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_fretboard(frame: &mut Frame, area: Rect, app: &App) {
-    let key = app.key();
-    let tonic_pitch_class = tonic_pitch_class(app.mode.tonic(key));
-    let mut lines = vec![render_axis()];
+    if area.width >= 100 {
+        let sections = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(18), Constraint::Min(0)])
+            .split(area);
+        render_key_staff(frame, sections[0], app.key());
+        render_board(frame, sections[1], app);
+    } else {
+        let sections = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(3), Constraint::Min(7)])
+            .split(area);
+        render_compact_key_art(frame, sections[0], app.key());
+        render_board(frame, sections[1], app);
+    }
+}
 
-    for (string_name, open_letter, open_midi) in STRING_INFO {
-        let placements = finger_placements(key, app.position_index, open_letter, open_midi);
-        let avoid_open = key.alteration(open_letter) != 0;
-        let mut spans = vec![Span::styled(
-            format!("{string_name:<5}│"),
-            Style::default().fg(Color::Cyan),
-        )];
+fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
+    let title = format!(" {} · armadura ", key.major);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::LightMagenta))
+        .title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
 
-        for semitone in 0..=16 {
-            if semitone == 0 {
-                let pitch = natural_pitch_class(open_letter);
-                let style = if avoid_open {
-                    Style::default().fg(Color::DarkGray)
-                } else {
-                    Style::default().fg(Color::White)
-                };
-                let style = tonic_style(style, pitch == tonic_pitch_class);
-                spans.push(Span::styled(centered_cell(&open_letter.to_string()), style));
-            } else if let Some(placement) = placements
-                .iter()
-                .find(|placement| placement.semitone == semitone)
-            {
-                let style = tonic_style(
-                    Style::default().fg(FINGER_COLORS[placement.finger - 1]),
-                    placement.pitch_class == tonic_pitch_class,
-                );
-                spans.push(Span::styled(centered_cell(&placement.note_name), style));
-            } else {
-                spans.push(Span::styled("────", Style::default().fg(Color::DarkGray)));
-            }
+    let width = inner.width as usize;
+    let height = inner.height.min(9) as usize;
+    let mut rows = vec![vec![' '; width]; height];
+    for row in (0..height).step_by(2) {
+        rows[row].fill('─');
+    }
+
+    for (index, (letter, accidental)) in key_accidentals(key).into_iter().enumerate() {
+        let x = 1 + index * 3;
+        if x >= width {
+            break;
         }
-        lines.push(Line::from(spans));
+        let row = staff_row(letter, accidental).min(height - 1);
+        rows[row][x] = if accidental < 0 { 'b' } else { '#' };
+    }
+
+    let lines = rows
+        .into_iter()
+        .map(|row| {
+            Line::from(
+                row.into_iter()
+                    .map(|symbol| {
+                        let style = match symbol {
+                            '#' => Style::default()
+                                .fg(Color::LightYellow)
+                                .add_modifier(Modifier::BOLD),
+                            'b' => Style::default()
+                                .fg(Color::LightMagenta)
+                                .add_modifier(Modifier::BOLD),
+                            _ => Style::default().fg(Color::DarkGray),
+                        };
+                        Span::styled(symbol.to_string(), style)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn render_compact_key_art(frame: &mut Frame, area: Rect, key: KeySignature) {
+    let mut spans = vec![Span::styled(
+        "Pentagrama: ",
+        Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
+    )];
+    let accidentals = key_accidentals(key);
+    if accidentals.is_empty() {
+        spans.push(Span::styled(
+            "──── ♮ ────  sin alteraciones",
+            Style::default().fg(Color::DarkGray),
+        ));
+    } else {
+        spans.push(Span::styled("── ", Style::default().fg(Color::DarkGray)));
+        for (_, accidental) in accidentals {
+            spans.push(Span::styled(
+                if accidental < 0 { "b" } else { "#" },
+                Style::default()
+                    .fg(if accidental < 0 {
+                        Color::LightMagenta
+                    } else {
+                        Color::LightYellow
+                    })
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(" ─ ", Style::default().fg(Color::DarkGray)));
+        }
+        spans.push(Span::styled(
+            format!("{} mayor", key.major),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ));
     }
 
     frame.render_widget(
-        Paragraph::new(lines).block(
+        Paragraph::new(Line::from(spans)).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" Diapasón · semitonos desde la cuerda al aire (0–16) "),
+                .border_style(Style::default().fg(Color::LightMagenta))
+                .title(" Armadura ASCII "),
         ),
         area,
     );
 }
 
-fn render_axis() -> Line<'static> {
-    let mut spans = vec![Span::styled(
+fn staff_row(letter: char, accidental: i8) -> usize {
+    match (letter, accidental) {
+        ('F', 1) | ('G', 1) | ('F', -1) => 0,
+        ('E', -1) => 1,
+        ('D', 1) | ('D', -1) => 2,
+        ('C', 1) => 3,
+        ('B', -1) => 4,
+        ('A', 1) | ('A', -1) => 5,
+        ('G', -1) => 6,
+        _ => 0,
+    }
+}
+
+fn key_accidentals(key: KeySignature) -> Vec<(char, i8)> {
+    if key.accidental_count < 0 {
+        FLAT_ORDER[..key.accidental_count.unsigned_abs() as usize]
+            .iter()
+            .map(|letter| (*letter, -1))
+            .collect()
+    } else {
+        SHARP_ORDER[..key.accidental_count as usize]
+            .iter()
+            .map(|letter| (*letter, 1))
+            .collect()
+    }
+}
+
+fn render_board(frame: &mut Frame, area: Rect, app: &App) {
+    let key = app.key();
+    let tonic_pitch_class = tonic_pitch_class(app.mode.tonic(key));
+    let placements = STRING_INFO
+        .iter()
+        .map(|(_, open_letter, open_midi)| {
+            finger_placements(key, app.position_index, *open_letter, *open_midi)
+        })
+        .collect::<Vec<_>>();
+
+    let notes = STRING_INFO
+        .iter()
+        .zip(&placements)
+        .map(|((_, open_letter, open_midi), string_placements)| {
+            (0..=16)
+                .map(|semitone| {
+                    if semitone == 0 {
+                        open_letter.to_string()
+                    } else if let Some(placement) = string_placements
+                        .iter()
+                        .find(|placement| usize::from(placement.semitone) == semitone)
+                    {
+                        placement.note_name.clone()
+                    } else {
+                        chromatic_note_name(*open_midi, semitone, key)
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+
+    let label_widths = (0..=16)
+        .map(|semitone| {
+            notes
+                .iter()
+                .map(|row| row[semitone].chars().count())
+                .chain(std::iter::once(semitone.to_string().len()))
+                .max()
+                .unwrap_or(1)
+        })
+        .collect::<Vec<_>>();
+    let total_label_width: usize = label_widths.iter().sum();
+    let available_width = usize::from(area.width.saturating_sub(2));
+    let prefix_width = 6;
+    let separator_width = if total_label_width + 16 * 2 + prefix_width <= available_width {
+        2
+    } else if total_label_width + 16 + prefix_width <= available_width {
+        1
+    } else {
+        0
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::LightCyan))
+        .title(" Diapasón · semitonos 0–16 · notas de cada cuerda ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let mut axis = vec![Span::styled(
         "st   │",
         Style::default()
-            .fg(Color::DarkGray)
+            .fg(Color::LightCyan)
             .add_modifier(Modifier::BOLD),
     )];
     for semitone in 0..=16 {
-        spans.push(Span::styled(
-            format!("{semitone:^4}"),
+        axis.push(Span::styled(
+            centered_cell(&semitone.to_string(), label_widths[semitone]),
             Style::default()
-                .fg(Color::DarkGray)
+                .fg(Color::LightCyan)
                 .add_modifier(Modifier::BOLD),
         ));
+        if semitone < 16 && separator_width > 0 {
+            axis.push(Span::styled(
+                "-".to_owned(),
+                Style::default().fg(Color::DarkGray),
+            ));
+            if separator_width == 2 {
+                axis.push(Span::raw(" "));
+            }
+        }
     }
-    Line::from(spans)
+    let mut lines = vec![Line::from(axis)];
+
+    for (row_index, (string_name, open_letter, _)) in STRING_INFO.iter().enumerate() {
+        let avoid_open = key.alteration(*open_letter) != 0;
+        let mut spans = vec![Span::styled(
+            format!("{string_name:<5}│"),
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        )];
+
+        for semitone in 0..=16 {
+            let placement = placements[row_index]
+                .iter()
+                .find(|placement| usize::from(placement.semitone) == semitone);
+            let pitch = if semitone == 0 {
+                natural_pitch_class(*open_letter)
+            } else if let Some(placement) = placement {
+                placement.pitch_class
+            } else {
+                ((STRING_INFO[row_index].2 % 12 + semitone as u8 % 12) % 12) as i8
+            };
+            let style = if semitone == 0 {
+                if avoid_open {
+                    Style::default().fg(Color::DarkGray)
+                } else {
+                    Style::default().fg(Color::White)
+                }
+            } else if let Some(placement) = placement {
+                Style::default()
+                    .fg(FINGER_COLORS[placement.finger - 1])
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(Color::Gray)
+                    .add_modifier(Modifier::ITALIC)
+            };
+            let style = tonic_style(style, pitch == tonic_pitch_class);
+            spans.push(Span::styled(
+                centered_cell(&notes[row_index][semitone], label_widths[semitone]),
+                style,
+            ));
+            if semitone < 16 && separator_width > 0 {
+                spans.push(Span::styled(
+                    "-".to_owned(),
+                    Style::default().fg(Color::DarkGray),
+                ));
+                if separator_width == 2 {
+                    spans.push(Span::raw(" "));
+                }
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn chromatic_note_name(open_midi: u8, semitone: usize, key: KeySignature) -> String {
+    let pitch_class = (usize::from(open_midi % 12) + semitone) % 12;
+    let names = if key.accidental_count < 0 {
+        &FLAT_NOTE_NAMES
+    } else {
+        &SHARP_NOTE_NAMES
+    };
+    names[pitch_class].to_owned()
 }
 
 fn render_details(frame: &mut Frame, area: Rect, app: &App) {
     let sections = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(43), Constraint::Percentage(57)])
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(area);
 
     let legend = vec![
-        Line::from(Span::styled(
-            "1 Índice",
-            Style::default().fg(FINGER_COLORS[0]),
-        )),
-        Line::from(Span::styled(
-            "2 Medio",
-            Style::default().fg(FINGER_COLORS[1]),
-        )),
-        Line::from(Span::styled(
-            "3 Anular",
-            Style::default().fg(FINGER_COLORS[2]),
-        )),
-        Line::from(Span::styled(
-            "4 Meñique",
-            Style::default().fg(FINGER_COLORS[3]),
-        )),
         Line::from(vec![
-            Span::styled("0 Al aire blanco", Style::default().fg(Color::White)),
-            Span::raw(" / "),
-            Span::styled("gris=evitar", Style::default().fg(Color::DarkGray)),
+            Span::styled("1 Índice: rojo  ", Style::default().fg(FINGER_COLORS[0])),
+            Span::styled("2 Medio: verde", Style::default().fg(FINGER_COLORS[1])),
         ]),
+        Line::from(vec![
+            Span::styled(
+                "3 Anular: amarillo  ",
+                Style::default().fg(FINGER_COLORS[2]),
+            ),
+            Span::styled("4 Meñique: azul", Style::default().fg(FINGER_COLORS[3])),
+        ]),
+        Line::from(vec![
+            Span::styled("0 Aire: blanco / ", Style::default().fg(Color::White)),
+            Span::styled("gris oscuro = evitar", Style::default().fg(Color::DarkGray)),
+        ]),
+        Line::from(Span::styled(
+            "Tónica: negrita + subrayado",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        )),
     ];
     frame.render_widget(
         Paragraph::new(legend).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightMagenta))
                 .title(" Dedos y colores "),
         ),
         sections[0],
@@ -461,6 +721,7 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(tight_lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightGreen))
                 .title(" Dedos pegados (semitono) "),
         ),
         sections[1],
@@ -469,17 +730,21 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 
 fn render_footer(frame: &mut Frame, area: Rect) {
     let line = Line::from(vec![
-        Span::styled("←/→, h/l", Style::default().fg(Color::Yellow)),
-        Span::raw(" tonalidad  "),
-        Span::styled("↑/↓, k/j", Style::default().fg(Color::Yellow)),
-        Span::raw(" posición  "),
-        Span::styled("m", Style::default().fg(Color::Yellow)),
-        Span::raw(" alternar Mayor/Menor  "),
-        Span::styled("q/Esc", Style::default().fg(Color::Yellow)),
+        Span::styled("←/→ h/l", Style::default().fg(Color::LightYellow)),
+        Span::raw(" tonalidad  │  "),
+        Span::styled("↑/↓ k/j", Style::default().fg(Color::LightGreen)),
+        Span::raw(" posición  │  "),
+        Span::styled("m", Style::default().fg(Color::LightMagenta)),
+        Span::raw(" Mayor/Menor  │  "),
+        Span::styled("q/Esc", Style::default().fg(Color::LightRed)),
         Span::raw(" salir"),
     ]);
     frame.render_widget(
-        Paragraph::new(line).block(Block::default().borders(Borders::ALL)),
+        Paragraph::new(line).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightYellow)),
+        ),
         area,
     );
 }
@@ -599,14 +864,27 @@ fn tonic_pitch_class(tonic: &str) -> i8 {
 
 fn tonic_style(style: Style, is_tonic: bool) -> Style {
     if is_tonic {
-        style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        style
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
     } else {
         style
     }
 }
 
-fn centered_cell(text: &str) -> String {
-    format!("{text:^4}")
+fn centered_cell(text: &str, width: usize) -> String {
+    let text_width = text.chars().count();
+    if text_width >= width {
+        return text.to_owned();
+    }
+
+    let left_padding = (width - text_width) / 2;
+    let right_padding = width - text_width - left_padding;
+    format!(
+        "{}{text}{}",
+        " ".repeat(left_padding),
+        " ".repeat(right_padding)
+    )
 }
 
 #[cfg(test)]
