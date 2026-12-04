@@ -93,7 +93,6 @@ const GRUVBOX_BG2: Color = Color::Rgb(80, 73, 69);
 const GRUVBOX_FG: Color = Color::Rgb(235, 219, 178);
 const GRUVBOX_FG0: Color = Color::Rgb(251, 241, 199);
 const GRUVBOX_MUTED: Color = Color::Rgb(124, 111, 100);
-const GRUVBOX_GRAY: Color = Color::Rgb(146, 131, 116);
 const GRUVBOX_RED: Color = Color::Rgb(251, 73, 52);
 const GRUVBOX_GREEN: Color = Color::Rgb(184, 187, 38);
 const GRUVBOX_YELLOW: Color = Color::Rgb(250, 189, 47);
@@ -113,12 +112,19 @@ const BOARD_MIN_HEIGHT: u16 = 10;
 const BOARD_MAX_HEIGHT: u16 = 12;
 const DETAILS_HEIGHT: u16 = 6;
 const FOOTER_HEIGHT: u16 = 3;
+const POSITION_SELECTOR_HEIGHT: u16 = 3;
 const NOTE_COLUMN_WIDTH: usize = 2;
-const MIN_CONTENT_WIDTH: u16 = 76;
+const KEY_SIGNATURE_PANEL_WIDTH: u16 = 18;
+const KEY_SELECTOR_PANEL_WIDTH: u16 = 12;
+const MIN_BOARD_WIDTH: u16 = 44;
+const MIN_CONTENT_WIDTH: u16 =
+    KEY_SIGNATURE_PANEL_WIDTH + KEY_SELECTOR_PANEL_WIDTH + MIN_BOARD_WIDTH;
 const MAX_CONTENT_WIDTH: u16 = 134;
-const MIN_CONTENT_HEIGHT: u16 = HEADER_HEIGHT + BOARD_MIN_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
+const MIN_CONTENT_HEIGHT: u16 =
+    HEADER_HEIGHT + BOARD_MIN_HEIGHT + POSITION_SELECTOR_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
 const MAX_CONTENT_HEIGHT: u16 = 30;
-const MAX_UI_HEIGHT: u16 = HEADER_HEIGHT + BOARD_MAX_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
+const MAX_UI_HEIGHT: u16 =
+    HEADER_HEIGHT + BOARD_MAX_HEIGHT + POSITION_SELECTOR_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT;
 
 #[derive(Clone, Copy)]
 struct KeySignature {
@@ -247,7 +253,13 @@ impl Default for App {
 
 impl App {
     fn key(&self) -> KeySignature {
-        KEY_SIGNATURES[self.key_index]
+        self.key_at_offset(0)
+    }
+
+    fn key_at_offset(&self, offset: isize) -> KeySignature {
+        let index =
+            (self.key_index as isize + offset).rem_euclid(KEY_SIGNATURES.len() as isize) as usize;
+        KEY_SIGNATURES[index]
     }
 
     fn move_key(&mut self, offset: isize) {
@@ -347,10 +359,10 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<
 
 fn handle_key(app: &mut App, key: KeyCode) {
     match key {
-        KeyCode::Left | KeyCode::Char('h') => app.move_key(-1),
-        KeyCode::Right | KeyCode::Char('l') => app.move_key(1),
-        KeyCode::Up | KeyCode::Char('k') => app.move_position(1),
-        KeyCode::Down | KeyCode::Char('j') => app.move_position(-1),
+        KeyCode::Left | KeyCode::Char('h') => app.move_position(-1),
+        KeyCode::Right | KeyCode::Char('l') => app.move_position(1),
+        KeyCode::Up | KeyCode::Char('k') => app.move_key(-1),
+        KeyCode::Down | KeyCode::Char('j') => app.move_key(1),
         KeyCode::Char('m') => app.mode.toggle(),
         KeyCode::Char('n') => app.note_visibility = app.note_visibility.next(),
         KeyCode::Char('b') => app.animate_background = !app.animate_background,
@@ -381,15 +393,18 @@ fn render(frame: &mut Frame, app: &App, time: f64) {
     );
     frame.render_widget(Clear, ui_area);
 
-    let board_height = ui_area
+    let fretboard_height = ui_area
         .height
         .saturating_sub(HEADER_HEIGHT + DETAILS_HEIGHT + FOOTER_HEIGHT)
-        .clamp(BOARD_MIN_HEIGHT, BOARD_MAX_HEIGHT);
+        .clamp(
+            BOARD_MIN_HEIGHT + POSITION_SELECTOR_HEIGHT,
+            BOARD_MAX_HEIGHT + POSITION_SELECTOR_HEIGHT,
+        );
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(HEADER_HEIGHT),
-            Constraint::Length(board_height),
+            Constraint::Length(fretboard_height),
             Constraint::Length(DETAILS_HEIGHT),
             Constraint::Length(FOOTER_HEIGHT),
         ])
@@ -577,21 +592,25 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_fretboard(frame: &mut Frame, area: Rect, app: &App) {
-    if area.width >= 100 {
-        let sections = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(18), Constraint::Min(0)])
-            .split(area);
-        render_key_staff(frame, sections[0], app.key());
-        render_board(frame, sections[1], app);
-    } else {
-        let sections = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(3), Constraint::Min(7)])
-            .split(area);
-        render_compact_key_art(frame, sections[0], app.key());
-        render_board(frame, sections[1], app);
-    }
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(BOARD_MIN_HEIGHT),
+            Constraint::Length(POSITION_SELECTOR_HEIGHT),
+        ])
+        .split(area);
+    let main_sections = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(KEY_SELECTOR_PANEL_WIDTH),
+            Constraint::Length(KEY_SIGNATURE_PANEL_WIDTH),
+            Constraint::Min(0),
+        ])
+        .split(sections[0]);
+    render_key_selector(frame, main_sections[0], app);
+    render_key_staff(frame, main_sections[1], app.key());
+    render_board(frame, main_sections[2], app);
+    render_position_selector(frame, sections[1], app);
 }
 
 fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
@@ -654,55 +673,97 @@ fn render_key_staff(frame: &mut Frame, area: Rect, key: KeySignature) {
     );
 }
 
-fn render_compact_key_art(frame: &mut Frame, area: Rect, key: KeySignature) {
-    let mut spans = vec![Span::styled(
-        "Staff: ",
-        Style::default()
-            .fg(GRUVBOX_AQUA)
-            .add_modifier(Modifier::BOLD),
-    )];
-    let accidentals = key_accidentals(key);
-    if accidentals.is_empty() {
-        spans.push(Span::styled(
-            "──── ♮ ────  no accidentals",
-            Style::default().fg(GRUVBOX_GRAY),
-        ));
-    } else {
-        spans.push(Span::styled("── ", Style::default().fg(GRUVBOX_BG2)));
-        for (_, accidental) in accidentals {
-            spans.push(Span::styled(
-                if accidental < 0 { "b" } else { "#" },
-                Style::default()
-                    .fg(if accidental < 0 {
-                        GRUVBOX_PURPLE
-                    } else {
-                        GRUVBOX_YELLOW
-                    })
-                    .add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::styled(" ─ ", Style::default().fg(GRUVBOX_BG2)));
-        }
-        spans.push(Span::styled(
-            format!("{} major", key.major),
-            Style::default()
-                .fg(GRUVBOX_FG0)
-                .add_modifier(Modifier::BOLD),
-        ));
+fn selector_block(title: &'static str, color: Color) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .style(Style::default().bg(GRUVBOX_BG1))
+        .border_style(Style::default().fg(color))
+        .title(title)
+        .title_alignment(Alignment::Center)
+}
+
+fn render_key_selector(frame: &mut Frame, area: Rect, app: &App) {
+    let block = selector_block(" Key ", GRUVBOX_YELLOW);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
     }
 
+    let lines = [-2, -1, 0, 1, 2]
+        .into_iter()
+        .map(|offset| {
+            let key = app.key_at_offset(offset);
+            let style = if offset == 0 {
+                Style::default()
+                    .fg(GRUVBOX_YELLOW)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(GRUVBOX_MUTED)
+            };
+            Line::from(Span::styled(key.major, style))
+        })
+        .collect();
     frame.render_widget(
-        Paragraph::new(Line::from(spans))
+        Paragraph::new(center_lines(lines, inner.height))
             .alignment(Alignment::Center)
-            .style(Style::default().bg(GRUVBOX_BG1))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .style(Style::default().bg(GRUVBOX_BG1))
-                    .border_style(Style::default().fg(GRUVBOX_PURPLE))
-                    .title(" Key Signature ASCII ")
-                    .title_alignment(Alignment::Center),
+            .style(Style::default().bg(GRUVBOX_BG1)),
+        inner,
+    );
+}
+
+fn position_short_name(index: usize) -> &'static str {
+    match index {
+        0 => "Half",
+        1 => "1st",
+        2 => "2nd",
+        3 => "3rd",
+        4 => "4th",
+        _ => "5th",
+    }
+}
+
+fn render_position_selector(frame: &mut Frame, area: Rect, app: &App) {
+    let block = selector_block(" Position ", GRUVBOX_GREEN);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let previews = [-2, -1, 0, 1, 2].map(|offset| {
+        let position = app.position_index as isize + offset;
+        (0..=5).contains(&position).then_some(position as usize)
+    });
+    let mut spans = Vec::with_capacity(9);
+    for (index, position) in previews.into_iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled(" │ ", Style::default().fg(GRUVBOX_BG2)));
+        }
+        let (label, style) = match position {
+            Some(position) if index == 2 => (
+                position_short_name(position),
+                Style::default()
+                    .fg(GRUVBOX_GREEN)
+                    .add_modifier(Modifier::BOLD),
             ),
-        area,
+            Some(position) if position == 1 || position == 5 => (
+                position_short_name(position),
+                Style::default().fg(GRUVBOX_BG2),
+            ),
+            Some(position) => (
+                position_short_name(position),
+                Style::default().fg(GRUVBOX_MUTED),
+            ),
+            None => ("—", Style::default().fg(GRUVBOX_BG2)),
+        };
+        spans.push(Span::styled(label, style));
+    }
+    frame.render_widget(
+        Paragraph::new(center_lines(vec![Line::from(spans)], inner.height))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(GRUVBOX_BG1)),
+        inner,
     );
 }
 
@@ -1004,9 +1065,9 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let line = Line::from(vec![
-        Span::styled("←/→", Style::default().fg(GRUVBOX_YELLOW)),
+        Span::styled("↑/↓", Style::default().fg(GRUVBOX_YELLOW)),
         Span::raw(" key │ "),
-        Span::styled("↑/↓", Style::default().fg(GRUVBOX_GREEN)),
+        Span::styled("←/→", Style::default().fg(GRUVBOX_GREEN)),
         Span::raw(" position │ "),
         Span::styled("m", Style::default().fg(GRUVBOX_PURPLE)),
         Span::raw(" mode │ "),
@@ -1205,6 +1266,14 @@ mod tests {
         text
     }
 
+    fn buffer_row(backend: &TestBackend, width: u16, row: u16) -> String {
+        let mut text = String::new();
+        for x in 0..width {
+            text.push_str(backend.buffer()[(x, row)].symbol());
+        }
+        text
+    }
+
     #[test]
     fn tonic_is_underlined_without_a_background_highlight() {
         let style = tonic_style(Style::default().fg(GRUVBOX_FG), true);
@@ -1363,6 +1432,56 @@ mod tests {
             ),
             "G"
         );
+    }
+
+    #[test]
+    fn vim_navigation_matches_key_and_position_directions() {
+        let mut app = App::default();
+        let initial_key = app.key_index;
+
+        handle_key(&mut app, KeyCode::Left);
+        assert_eq!(app.key_index, initial_key);
+        assert_eq!(app.position_index, 0);
+
+        handle_key(&mut app, KeyCode::Up);
+        assert_eq!(app.key_index, initial_key - 1);
+        handle_key(&mut app, KeyCode::Char('k'));
+        assert_eq!(app.key_index, initial_key - 2);
+        handle_key(&mut app, KeyCode::Down);
+        assert_eq!(app.key_index, initial_key - 1);
+        handle_key(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.key_index, initial_key);
+        assert_eq!(app.position_index, 0);
+    }
+
+    #[test]
+    fn selector_previews_show_five_choices_and_dim_position_endpoints() {
+        let mut app = App::default();
+        let mut key_terminal = Terminal::new(TestBackend::new(12, 12)).unwrap();
+        key_terminal
+            .draw(|frame| render_key_selector(frame, frame.area(), &app))
+            .unwrap();
+        for (row, key) in [(3, "Bb"), (4, "F"), (5, "C"), (6, "G"), (7, "D")] {
+            assert!(buffer_row(key_terminal.backend(), 12, row).contains(key));
+        }
+
+        app.position_index = 3;
+        let mut position_terminal = Terminal::new(TestBackend::new(48, 3)).unwrap();
+        position_terminal
+            .draw(|frame| render_position_selector(frame, frame.area(), &app))
+            .unwrap();
+        let row = buffer_row(position_terminal.backend(), 48, 1);
+        assert!(row.contains("1st │ 2nd │ 3rd │ 4th │ 5th"));
+
+        let buffer = position_terminal.backend().buffer();
+        for label in ["1st", "5th"] {
+            let byte_column = row.find(label).unwrap();
+            let column = row[..byte_column].chars().count() as u16;
+            assert_eq!(buffer[(column, 1)].fg, GRUVBOX_BG2);
+        }
+        let current_byte_column = row.find("3rd").unwrap();
+        let current_column = row[..current_byte_column].chars().count() as u16;
+        assert_eq!(buffer[(current_column, 1)].fg, GRUVBOX_GREEN);
     }
 
     #[test]
